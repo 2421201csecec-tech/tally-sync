@@ -240,8 +240,8 @@ def tally_post(cfg, xml: str, timeout=300) -> ET.Element:
     req = urllib.request.Request(cfg["tally_url"], data=xml.encode("utf-8"),
                                  headers={"Content-Type": "text/xml"})
     try:
-        with _NOPROXY.open(req, timeout=timeout, context=_SSL_CONTEXT) as r:
-            return parse_xml(sanitize(r.read()))
+        with _NOPROXY.open(req, timeout=timeout) as r:
+           return parse_xml(sanitize(r.read()))
     except (urllib.error.URLError, OSError, TimeoutError) as e:
         raise TallyError(str(e))
 
