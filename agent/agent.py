@@ -32,7 +32,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 IS_WIN = os.name == "nt"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))      # bundled files
 DATA_DIR = (Path(os.environ.get("APPDATA", Path.home())) / "TallySync") if IS_WIN \
@@ -84,9 +84,13 @@ def notify(title, msg):
 def load_config():
     cfg = {"tally_url": "http://localhost:9000", "api_url": "", "poll_seconds": 300,
            "since": dt.date(dt.date.today().year - 3, 4, 1).isoformat()}
+    cfg["since_manual"] = False
     for f in (APP_DIR / "build_config.json", DATA_DIR / "config.json"):   # later overrides earlier
         if f.exists():
-            cfg.update(json.loads(f.read_text(encoding="utf-8-sig")))
+            data = json.loads(f.read_text(encoding="utf-8-sig"))
+            if "since" in data:
+                cfg["since_manual"] = True
+            cfg.update(data)
     if os.environ.get("TALLYSYNC_API"):
         cfg["api_url"] = os.environ["TALLYSYNC_API"]
     cfg["api_url"] = cfg["api_url"].rstrip("/")
@@ -158,6 +162,9 @@ def save_hashes():
 
 
 # ---------------------------------------------------------------- HTTP to our server
+_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())   # used for our server only
+
+
 def http_json(method, url, payload=None, token=None, timeout=60):
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -213,7 +220,6 @@ def pair(cfg) -> bool:
 
 # ---------------------------------------------------------------- Tally access
 _NOPROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 
 
 def sanitize(raw: bytes) -> str:
@@ -240,8 +246,8 @@ def tally_post(cfg, xml: str, timeout=300) -> ET.Element:
     req = urllib.request.Request(cfg["tally_url"], data=xml.encode("utf-8"),
                                  headers={"Content-Type": "text/xml"})
     try:
-        with _NOPROXY.open(req, timeout=timeout) as r:
-           return parse_xml(sanitize(r.read()))
+        with _NOPROXY.open(req, timeout=timeout) as r:        # local http: no SSL context here
+            return parse_xml(sanitize(r.read()))
     except (urllib.error.URLError, OSError, TimeoutError) as e:
         raise TallyError(str(e))
 
@@ -589,6 +595,42 @@ def legacy_deep_scan(cfg, state, company):
     save_state(state)
 
 
+# ---------------------------------------------------------------- start date of the books
+def detect_books_start(cfg, company):
+    """First date of the company's books, or None if Tally will not tell us."""
+    try:
+        if cfg.get("tally_mode") != "legacy":
+            xml = collection_xml("AgentCompanyDates", "Company", "Name, BooksFrom")
+            for c in tally_post(cfg, xml, timeout=30).iter("COMPANY"):
+                if (c.get("NAME") or txt(c, "NAME")) == company:
+                    return tdate(txt(c, "BOOKSFROM"))
+            return None
+        for y in range(2000, dt.date.today().year + 1):          # older Tally: first year with vouchers
+            if fetch_vouchers(cfg, company, dt.date(y, 4, 1), dt.date(y + 1, 3, 31)):
+                return dt.date(y, 4, 1).isoformat()
+    except (TallyError, ET.ParseError) as e:
+        log.warning("[%s] could not detect books start: %s", company, e)
+    return None
+
+
+def resolve_since(cfg, state, company):
+    if cfg.get("since_manual"):                                  # config.json wins
+        return cfg["since"]
+    cfg.setdefault("default_since", cfg["since"])
+    saved = state.setdefault("_since", {})
+    if saved.get(company):
+        return saved[company]
+    found = detect_books_start(cfg, company)
+    if found:
+        saved[company] = found
+        save_state(state)
+        log.info("[%s] books start detected: %s", company, found)
+        return found
+    log.warning("[%s] books start unknown, using default %s", company, cfg["default_since"])
+    return cfg["default_since"]
+
+
+# ---------------------------------------------------------------- main cycle
 def cycle(cfg, state, last_masters):
     discovered = list_companies(cfg)                                  # raises TallyError if unreachable
     if not discovered:
@@ -604,6 +646,7 @@ def cycle(cfg, state, last_masters):
         if STOP.is_set() or PAUSED.is_set():
             return
         try:
+            cfg["since"] = resolve_since(cfg, state, company)
             if time.time() - last_masters.get(company, 0) > 3600:
                 sync_masters(cfg, company)
                 last_masters[company] = time.time()
@@ -662,6 +705,8 @@ def worker(cfg, once=False):
                     warned = True
             except (ApiError, ET.ParseError, urllib.error.URLError, OSError) as e:
                 log.error("%s: %s", type(e).__name__, e)
+            except Exception:
+                log.exception("Unexpected error in sync cycle")     # never die silently
         if once:
             return
         STOP.wait(cfg["poll_seconds"] if not PAUSED.is_set() else 5)
