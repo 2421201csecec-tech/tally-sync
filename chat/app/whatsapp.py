@@ -1,8 +1,11 @@
 """WhatsApp Cloud API helpers: signature check, message parsing, sending."""
 import hashlib
 import hmac
+import logging
 import httpx
 from . import config
+
+log = logging.getLogger("chat")
 
 
 def signature_ok(raw_body: bytes, header: str | None) -> bool:
@@ -27,7 +30,9 @@ def send_text(to_digits: str, text: str):
     if not (config.WHATSAPP_ACCESS_TOKEN and config.WHATSAPP_PHONE_NUMBER_ID):
         return
     url = f"https://graph.facebook.com/{config.GRAPH_API_VERSION}/{config.WHATSAPP_PHONE_NUMBER_ID}/messages"
-    httpx.post(url, timeout=20,
-               headers={"Authorization": f"Bearer {config.WHATSAPP_ACCESS_TOKEN}"},
-               json={"messaging_product": "whatsapp", "to": to_digits, "type": "text",
-                     "text": {"body": text[:4000]}})
+    r = httpx.post(url, timeout=20,
+                   headers={"Authorization": f"Bearer {config.WHATSAPP_ACCESS_TOKEN}"},
+                   json={"messaging_product": "whatsapp", "to": to_digits, "type": "text",
+                         "text": {"body": text[:4000]}})
+    if r.status_code >= 400:
+        log.error("whatsapp send failed %s: %s", r.status_code, r.text[:300])
