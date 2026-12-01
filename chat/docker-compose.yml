@@ -1,0 +1,9 @@
+services:
+  chat:
+    build: .
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/srv        # your code is mounted, so edits apply without rebuilding
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload

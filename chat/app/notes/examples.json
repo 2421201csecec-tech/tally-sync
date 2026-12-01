@@ -1,0 +1,42 @@
+[
+  {
+    "q": "How much did I pay in total in March 2024?",
+    "sql": "SELECT SUM(amount) AS total_payments FROM chat.vouchers WHERE voucher_type = 'Payment' AND date >= '2024-03-01' AND date < '2024-04-01'"
+  },
+  {
+    "q": "How much was received in total?",
+    "sql": "SELECT SUM(amount) AS total_receipts FROM chat.vouchers WHERE voucher_type = 'Receipt'"
+  },
+  {
+    "q": "How much did I pay for salary?",
+    "sql": "SELECT SUM(debit) AS salary FROM chat.voucher_lines WHERE ledger ILIKE '%salary%'"
+  },
+  {
+    "q": "Interest income earned",
+    "sql": "SELECT ledger, SUM(credit) - SUM(debit) AS net_credit FROM chat.voucher_lines WHERE ledger ILIKE '%interest%' GROUP BY ledger ORDER BY 2 DESC"
+  },
+  {
+    "q": "Show my last 5 payments",
+    "sql": "SELECT date, voucher_number, amount, narration FROM chat.vouchers WHERE voucher_type = 'Payment' ORDER BY date DESC, voucher_number DESC LIMIT 5"
+  },
+  {
+    "q": "Which expenses were biggest?",
+    "sql": "SELECT ledger, SUM(debit) AS total FROM chat.voucher_lines WHERE voucher_type = 'Payment' AND ledger_group NOT IN ('Cash-in-Hand','Bank Accounts') GROUP BY ledger ORDER BY total DESC LIMIT 5"
+  },
+  {
+    "q": "Who owes me money?",
+    "sql": "SELECT customer, amount_owed FROM chat.receivables WHERE amount_owed > 0 ORDER BY amount_owed DESC"
+  },
+  {
+    "q": "How many vouchers by type?",
+    "sql": "SELECT voucher_type, COUNT(*) AS vouchers, SUM(amount) AS total FROM chat.vouchers GROUP BY voucher_type ORDER BY vouchers DESC"
+  },
+  {
+    "q": "Cash paid out per month",
+    "sql": "SELECT date_trunc('month', date)::date AS month, SUM(credit) AS cash_out FROM chat.voucher_lines WHERE ledger_group = 'Cash-in-Hand' AND voucher_type <> 'Journal' GROUP BY 1 ORDER BY 1"
+  },
+  {
+    "q": "How much TDS was booked?",
+    "sql": "SELECT SUM(debit) AS tds_debited, SUM(credit) AS tds_credited FROM chat.voucher_lines WHERE ledger ILIKE '%tds%'"
+  }
+]
