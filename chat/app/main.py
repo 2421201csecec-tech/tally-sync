@@ -2,12 +2,13 @@ import hmac
 import json
 import logging
 from collections import OrderedDict
+from urllib.parse import parse_qsl
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel
 
-from . import config, pipeline, whatsapp
+from . import config, pipeline, twilio_wa, whatsapp
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("chat")
@@ -74,3 +75,25 @@ async def incoming(request: Request, background: BackgroundTasks,
         if sender and _first_time(msg_id):
             background.add_task(_handle, sender, text)
     return {"ok": True}  # reply 200 immediately; the answer is sent in the background
+
+
+def _handle_twilio(sender, text):
+    try:
+        res = pipeline.ask(sender[len("whatsapp:"):], text)
+        twilio_wa.send_text(sender, res["answer"])
+    except Exception:
+        log.exception("handling twilio message failed")
+
+
+@app.post("/twilio/webhook")
+async def twilio_incoming(request: Request, background: BackgroundTasks,
+                          x_twilio_signature: str | None = Header(default=None)):
+    raw = await request.body()
+    params = dict(parse_qsl(raw.decode("utf-8", "replace"), keep_blank_values=True))
+    if not twilio_wa.signature_ok(params, x_twilio_signature):
+        raise HTTPException(status_code=403)
+    sender, text = params.get("From", ""), params.get("Body", "").strip()
+    if (sender.startswith("whatsapp:") and text and not text.lower().startswith("join ")
+            and _first_time(params.get("MessageSid"))):
+        background.add_task(_handle_twilio, sender, text)
+    return Response(content="<Response></Response>", media_type="text/xml")

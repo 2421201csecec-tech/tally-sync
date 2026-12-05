@@ -32,3 +32,8 @@ MAX_ROWS = _int("MAX_ROWS", 200)
 MAX_QUESTION_CHARS = 500
 MAX_LEDGERS_IN_PROMPT = 300
 MAX_ROWS_TO_WRITER = 40
+
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
+TWILIO_WHATSAPP_FROM = os.environ.get("TWILIO_WHATSAPP_FROM") or "whatsapp:+14155238886"
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")  # e.g. https://xxxx.trycloudflare.com (no trailing slash)
