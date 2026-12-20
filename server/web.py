@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
-from common import (check_csrf, check_pw, csrf_token, esc, hash_pw, layout, pool, safe_next)
+from common import (check_csrf, check_pw, csrf_token, esc, hash_pw, layout, pairing_code, pool, safe_next)
 
 router = APIRouter()
 DOWNLOADS = Path(os.getenv("DOWNLOADS_DIR", Path(__file__).parent / "downloads"))
@@ -188,7 +188,7 @@ def revoke(agent_id: str, request: Request, csrf: str = Form("")):
 def pair_page(request: Request, code: str = ""):
     if (r := require_login(request)):
         return r
-    code = code.strip().upper()
+    code = pairing_code(code)
     if not code:
         return page(request, "Connect agent", f"""<div class="card"><h2>Connect an agent</h2>
           <form method="get"><input type="text" name="code" placeholder="ABCD-2345"><button>Continue</button></form></div>""")
@@ -219,7 +219,7 @@ def pair_decide(request: Request, code: str = Form(...), action: str = Form(...)
     with pool.connection() as conn:
         n = conn.execute("""update pairing_requests set status=%s, merchant_id=%s
                             where user_code=%s and status='pending' and expires_at > now()""",
-                         (status, request.session["mid"], code.strip().upper())).rowcount
+                         (status, request.session["mid"], pairing_code(code))).rowcount
     if not n:
         return page(request, "Connect agent", '<div class="card"><p class="err">Code expired or already used.</p></div>', 400)
     msg = ("Agent approved. Go to your dashboard and choose which Tally companies it may sync."

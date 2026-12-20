@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from common import check_csrf, check_pw, csrf_token, hash_pw, pool, safe_next
+from common import check_csrf, check_pw, csrf_token, hash_pw, pairing_code, pool, safe_next
 
 router = APIRouter()
 DOWNLOADS = Path(os.getenv("DOWNLOADS_DIR", Path(__file__).parent / "downloads"))
@@ -179,17 +179,28 @@ def revoke_agent(agent_id: str, body: CompanySelection, request: Request):
 
 @router.get("/pair")
 def pair_details(code: str, request: Request):
-    require_merchant(request)
-    normalized = code.strip().upper()
+    mid = require_merchant(request)
+    normalized = pairing_code(code)
     with pool.connection() as conn:
         row = conn.execute(
-            """select hostname from pairing_requests
-               where user_code=%s and status='pending' and expires_at > now()""",
-            (normalized,),
+            """select p.hostname, p.status, extract(epoch from p.expires_at - now()),
+                      a.last_seen, a.revoked_at, m.name
+               from pairing_requests p join merchants m on m.id=%s
+               left join agents a on a.id=p.agent_id
+               where p.user_code=%s and (p.status='pending' or p.merchant_id=m.id)""",
+            (mid, normalized),
         ).fetchone()
     if not row:
-        raise HTTPException(404, "This code is invalid or has expired")
-    return {"code": normalized, "hostname": row[0] or "unknown"}
+        raise HTTPException(404, "Check the code shown by the agent and try again.")
+    hostname, status, remaining, seen, revoked, merchant = row
+    if status == "consumed" and seen and not revoked:
+        status = "connected"
+    elif revoked or (remaining <= 0 and status != "denied"):
+        status = "expired"
+    elif status == "consumed":
+        status = "approved"
+    return {"code": normalized, "hostname": hostname or "unknown PC", "merchant": merchant,
+            "status": status, "expires_in": max(0, int(remaining))}
 
 
 @router.post("/pair/decision")
@@ -204,7 +215,7 @@ def pair_decision(body: PairDecision, request: Request):
         changed = conn.execute(
             """update pairing_requests set status=%s, merchant_id=%s
                where user_code=%s and status='pending' and expires_at > now()""",
-            (status, mid, body.code.strip().upper()),
+            (status, mid, pairing_code(body.code)),
         ).rowcount
     if not changed:
         raise HTTPException(400, "Code expired or already used")

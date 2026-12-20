@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
-export default function AuthForm({ signup }: { signup: boolean }) {
+export default function AuthForm({ signup, onSuccess }: { signup: boolean; onSuccess?: () => void }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,6 +21,7 @@ export default function AuthForm({ signup }: { signup: boolean }) {
           business: form.get("business") || "",
         }),
       });
+      if (onSuccess) { onSuccess(); return; }
       router.push(result.redirect || "/dashboard");
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to continue"); } finally { setBusy(false); }

@@ -32,7 +32,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 IS_WIN = os.name == "nt"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))      # bundled files
 DATA_DIR = (Path(os.environ.get("APPDATA", Path.home())) / "TallySync") if IS_WIN \
@@ -55,9 +55,12 @@ if sys.stdout is not None:                       # no console in --noconsole bui
     _sh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(_sh)
 
+TRAY = None
 STATUS = "Starting..."
 STOP = threading.Event()
 PAUSED = threading.Event()
+PAIR_RETRY = threading.Event()
+PAIR_FAILED = threading.Event()
 
 
 class Unauthorized(Exception): ...
@@ -68,6 +71,8 @@ class TallyError(Exception): ...
 def set_status(s):
     global STATUS
     STATUS = s
+    if TRAY is not None:
+        TRAY.update_menu()
     log.info(s)
 
 
@@ -195,26 +200,49 @@ def api(cfg, method, path, payload=None, retries=5):
 
 # ---------------------------------------------------------------- pairing
 def pair(cfg) -> bool:
+    global _HASHES
     start = http_json("POST", cfg["api_url"] + "/v1/pair/start",
-                      {"hostname": socket.gethostname(), "version": VERSION})
-    set_status(f"Approve this agent in your browser. Code: {start['user_code']}")
+                      {"hostname": socket.gethostname(), "version": VERSION}, timeout=20)
+    url, code = start["verification_url"], start["user_code"]
+    cfg["approval_url"] = url
+    interval = max(1, start["interval"])
+    deadline = time.monotonic() + start["expires_in"]
+    set_status(f"Confirm {code} in your browser")
     try:
-        webbrowser.open(start["verification_url"])
+        opened = webbrowser.open(url)
     except Exception:
-        pass
-    notify("Tally Sync", f"Approve this agent on the website.\nCode: {start['user_code']}\n"
-                         f"If no page opened, go to: {start['verification_url']}")
-    deadline = time.time() + start["expires_in"]
-    while time.time() < deadline and not STOP.is_set():
-        STOP.wait(start["interval"])
-        p = http_json("POST", cfg["api_url"] + "/v1/pair/poll", {"device_code": start["device_code"]})
-        if p["status"] == "approved":
-            save_token(p["token"])
-            cfg["token"] = p["token"]
+        opened = False
+    if not opened:
+        notify("Tally Sync", f"Open {url} or enter {code} on the dashboard.")
+    delay = interval
+    while not STOP.wait(delay):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            result = http_json("POST", cfg["api_url"] + "/v1/pair/poll",
+                               {"device_code": start["device_code"]}, timeout=12)
+        except (OSError, ApiError, json.JSONDecodeError):
+            delay = min(delay * 2, 15)
+            set_status(f"Reconnecting… Code {code}")
+            continue
+        if result["status"] == "pending":
+            if delay != interval:
+                set_status(f"Confirm {code} in your browser")
+            delay = interval
+            continue
+        if result["status"] == "approved":
+            # A new pairing may belong to another account. Never reuse its predecessor's cursors.
+            save_state({})
+            _HASHES = {}
+            save_hashes()
+            save_token(result["token"])
+            cfg["token"] = result["token"]
+            set_status("Approved. Checking connection…")
             return True
-        if p["status"] in ("denied", "expired", "invalid", "consumed"):
-            set_status(f"Pairing {p['status']}.")
-            return False
+        set_status(f"Pairing {result['status']}.")
+        return False
+    if not STOP.is_set():
+        set_status("Pairing expired.")
     return False
 
 
@@ -675,20 +703,39 @@ def worker(cfg, once=False):
         notify("Tally Sync", "No server address configured (api_url).")
         return
     cfg["token"] = load_token()
-    if not cfg["token"]:
+    fresh = not cfg["token"]
+    while not cfg["token"]:
         try:
-            if not pair(cfg):
-                notify("Tally Sync", "This agent was not connected. Restart it to try again.")
-                return
-        except (urllib.error.URLError, OSError, ApiError) as e:
-            notify("Tally Sync", f"Could not reach the server: {e}")
+            if pair(cfg):
+                break
+        except (OSError, ApiError, Unauthorized, ValueError) as e:
+            log.warning("Pairing failed: %s", e)
+            set_status("Unable to connect. Check your network.")
+        finally:
+            cfg.pop("approval_url", None)
+        if once or STOP.is_set() or cfg.get("no_tray"):
             return
+        PAIR_FAILED.set()
+        set_status(STATUS + " Get a new code.")
+        while not STOP.is_set() and not cfg.get("no_tray") and not PAIR_RETRY.wait(1):
+            pass
+        PAIR_FAILED.clear()
+        PAIR_RETRY.clear()
+        if STOP.is_set() or cfg.get("no_tray"):
+            return
+    # Confirm the saved token even if Tally is closed.
+    confirm = fresh
+    setup_until = time.monotonic() + 180 if fresh else 0
     state, last_masters, warned = load_state(), {}, False
     while not STOP.is_set():
         if PAUSED.is_set():
             set_status("Paused")
         else:
             try:
+                if confirm:
+                    api(cfg, "GET", "/v1/agent/settings")
+                    confirm = False
+                    set_status("Connected. Looking for Tally companies…")
                 cycle(cfg, state, last_masters)
                 warned = False
             except Unauthorized:
@@ -709,7 +756,9 @@ def worker(cfg, once=False):
                 log.exception("Unexpected error in sync cycle")     # never die silently
         if once:
             return
-        STOP.wait(cfg["poll_seconds"] if not PAUSED.is_set() else 5)
+        # During onboarding, pick up opened companies and permission changes promptly.
+        onboarding = not last_masters and time.monotonic() < setup_until
+        STOP.wait(5 if PAUSED.is_set() or onboarding else cfg["poll_seconds"])
 
 
 # ---------------------------------------------------------------- tray + main
@@ -728,10 +777,21 @@ def run_tray(cfg, thread):
 
     menu = pystray.Menu(
         pystray.MenuItem(lambda i: STATUS[:60], None, enabled=False),
+        pystray.MenuItem("Reopen approval page",
+                         lambda i, m: webbrowser.open(cfg.get("approval_url", cfg["api_url"] + "/pair")),
+                         enabled=lambda item: bool(cfg.get("approval_url"))),
+        pystray.MenuItem("Get a new code", lambda i, m: PAIR_RETRY.set(),
+                         enabled=lambda item: PAIR_FAILED.is_set()),
         pystray.MenuItem("Open dashboard", lambda i, m: webbrowser.open(cfg["api_url"] + "/dashboard")),
         pystray.MenuItem(lambda i: "Resume syncing" if PAUSED.is_set() else "Pause syncing", toggle),
         pystray.MenuItem("Quit", quit_))
-    pystray.Icon("tallysync", img, "Tally Sync", menu).run()
+    def ready(icon):
+        global TRAY
+        TRAY = icon
+        icon.visible = True
+        icon.update_menu()
+
+    pystray.Icon("tallysync", img, "Tally Sync", menu).run(setup=ready)
 
 
 def single_instance():
@@ -754,6 +814,7 @@ def main():
         return
     cfg = load_config()
     log.info("Tally Sync Agent %s starting. Data dir: %s", VERSION, DATA_DIR)
+    cfg["no_tray"] = args.no_tray
     if args.once:
         worker(cfg, once=True)
         return
@@ -764,6 +825,7 @@ def main():
             run_tray(cfg, t)
             return
         except ImportError:
+            cfg["no_tray"] = True
             log.info("pystray/Pillow not installed: running without tray icon")
     try:
         while t.is_alive():

@@ -12,6 +12,11 @@ pool = ConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=10, open=
 esc = html.escape
 
 
+def pairing_code(value: str) -> str:
+    raw = "".join(value.split()).replace("-", "").upper()
+    return raw[:4] + "-" + raw[4:]
+
+
 def sha256(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 

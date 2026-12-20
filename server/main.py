@@ -77,13 +77,13 @@ def pair_start(body: PairStart, request: Request):
 def pair_poll(body: PairPoll):
     with pool.connection() as conn:
         row = conn.execute(
-            """select id, status, merchant_id, hostname, expires_at < now()
+            """select id, status, merchant_id, hostname, expires_at <= now()
                from pairing_requests where device_code_hash=%s""", (sha256(body.device_code),)).fetchone()
         if not row:
             return {"status": "invalid"}
         pid, status, merchant_id, hostname, expired = row
-        if status == "pending":
-            return {"status": "expired" if expired else "pending"}
+        if expired and status in ("pending", "approved"):
+            return {"status": "expired"}
         if status != "approved":
             return {"status": status}               # denied | consumed
         # approved: hand out the token exactly once
