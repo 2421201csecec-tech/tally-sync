@@ -34,6 +34,12 @@ Thumbs.db
 
 server/downloads/*.exe
 
+# Local Tally diagnostics and cross-repository checks
+/agent/tally_probe.py
+/agent/test_tally_probe.py
+/agent/test_xml_templates.py
+/tools/
+
 # Local Codex project memory
 /AGENTS.md
 /docs/ROADMAP.md

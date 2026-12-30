@@ -2,7 +2,7 @@
 
 **29 December 2026 · IST · Phase 0 — Tally compatibility**
 
-**Next result to prove** — The agent can request company information from TallyPrime EDU over port 9000 and distinguish a successful response from an empty result or failure. Test Tally 7.2 separately.
+**Next result to prove** — Compare a second period against an independent native report, including amounts. Keep automatic 7.2 sync and deletion reconciliation off until date coverage is proven.
 
 ## Today · 29 December
 
@@ -14,15 +14,15 @@ Suggested work blocks. Adjust to the time available. Record actual results in th
 | 2 | 45 min | Build a read-only company discovery probe using the XML requests in [agent.py](agent/agent.py). Keep pairing and uploads off. | Offline tests distinguish success, empty results, malformed XML, application errors and timeouts. |
 | 3 | 30 min | Run the probe inside Windows and compare with the open company list. | Record the count, elapsed time and match or mismatch. Keep names and XML private. |
 
-- [ ] Confirm the Windows listener.
-- [ ] Test the probe offline.
+- [x] Confirm the Windows listener for Tally 7.2. Prime EDU is still pending.
+- [x] Test the local read-only discovery probe offline.
 - [ ] Verify the live Prime response.
 
 **If VM access is unavailable**, start with task 2. A successful offline test leaves task 3 open.
 
 ## Next sessions
 
-- [ ] **Tally 7.2** — Identify the configuration setting used to select the company and period. Test whether the application accepts HTTP/XML independently. Record unknown, unsupported or verified behavior with evidence.
+- [ ] **Tally 7.2** — Identify the configuration setting used to select the company and period. Verify the open company count in Tally. Classic discovery worked on the tested 7.2 installation.
 - [ ] **Coverage** — Compare voucher counts and totals against the Day Book for one known period. Benchmark longer history only after the small comparison passes.
 - [ ] **Correctness** — Turn the ₹1,000 duplicate-line reproduction into a regression test. Check both XML forms, both together and legitimate repeated entries.
 - [ ] **Reconciliation** — Prove an incomplete export cannot mark valid records deleted before enabling live sync tests.
@@ -53,6 +53,29 @@ Suggested work blocks. Adjust to the time available. Record actual results in th
 - Prime EDU and Tally 7.2 are reported available in the Windows VM. No live XML result has been verified for either installation in this session.
 - Chose separate compatibility tests. Prime results cannot establish native 7.2 support.
 - Created this tracker. Next action is to check the listener inside Windows or start the offline probe tests.
+
+### 2026-12-29 · Live Tally 7.2 discovery
+
+- Verified the 7.2 listener from the VM container. HTTP 200 accompanied both a collection error and a successful classic List of Companies export. The classic response yielded one distinct nonblank name in 8 ms.
+- Added local offline tests for response classification, redaction, timeout handling and parity with the agent’s requests. No pairing or upload.
+- Next check one known period with the merchant’s selected company. Ledger, voucher and date filtering behavior is still unknown.
+
+### 2026-12-29 · Tally 7.2 accounting checks
+
+- [x] Confirm one open company against the Windows screen. Verify ledger, group and voucher type counts against Statistics.
+- [x] Compare a month of daily exports with one archive snapshot using the local audit utility. Exported identifiers, revisions and dates matched observed file markers. The sampled vouchers balanced and all ledger lines resolved.
+- [ ] Verify amounts against a separate report. Test missing or cancelled entries, historical coverage and behavior on another version.
+- Range filters returned out-of-period rows. Daily selection changed Tally’s reporting date, which the audit restored. Do not use this experiment for background sync.
+
+### 2026-12-29 · Template service preparation
+
+- Captured seven Prime and four ERP 9 XML requests from the agent. Offline comparison covers all 11 request shapes. The installed agent remains unchanged.
+- [ ] Profile ledger fields separately on Prime and ERP 9, then compare coverage with the 7.2 findings before publishing definitions.
+
+### 2026-12-29 · Independent connector registry
+
+- Initialized the separate `connector-registry` Git repository. The reference XML now lives under its `catalogue/connectors/tally/` directory.
+- Verified all 11 templates with the registry test and the local agent comparison test. The registry API and releases are pending.
 
 ## Daily planning with GPT Dots
 
